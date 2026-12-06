@@ -1,0 +1,4 @@
+.env
+.env.*
+translation-usage.json
+translation-usage.json.tmp

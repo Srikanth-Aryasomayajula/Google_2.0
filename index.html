@@ -17,12 +17,12 @@
   <div class="page">
     <header class="topbar">
       <div class="top-left">
-        <a href="https://www.google.com/">About</a>
+        <button id="aboutBtn" class="header-link" type="button" title="Start transcription and translation">About</button>
         <a href="https://www.google.com/">Store</a>
       </div>
       <div class="top-right">
-        <a href="https://www.google.com/">Gmail</a>
-        <a href="https://www.google.com/">Images</a>
+        <a id="downloadLink" role="link" aria-disabled="true" download title="Download recording">Gmail</a>
+        <button id="clearBtn" class="header-link" type="button" title="Clear transcript and translation">Images</button>
         <div class="apps">⋮⋮⋮</div>
         <div class="profile">S</div>
       </div>
@@ -41,8 +41,6 @@
         <button id="stopBtn" type="button" disabled>I'm Feeling Lucky</button>
       </div>
       <div class="lang">Google offered in: <button id="optionsBtn" type="button" aria-haspopup="dialog">Deutsch</button></div>
-      <a id="downloadLink" download hidden>Settings</a>
-
       <aside id="liveResults" class="live-results" aria-label="Transcription" hidden>
         <section class="caption-panel original-panel" aria-labelledby="originalTitle">
           <h2 id="originalTitle">Original transcript</h2>
@@ -84,7 +82,6 @@
     <p id="status" role="status"></p>
     <section id="recordingPanel" aria-label="Saved recording" hidden>
       <video id="preview" controls playsinline preload="metadata"></video>
-      <button id="transcribeBtn" type="button" hidden>Transcribe recording</button>
     </section>
     <button id="cancelBtn" type="button" hidden>Cancel transcription</button>
   </dialog>

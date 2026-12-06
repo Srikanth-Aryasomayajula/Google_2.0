@@ -5,6 +5,8 @@ const options = { chunk_length_s: 27, stride_length_s: 4 };
 let model;
 let queue = Promise.resolve();
 let phase = 'load';
+let cloudEnabled;
+let epoch = 0;
 
 function report(message) {
   self.postMessage({ type: 'status', message });
@@ -34,10 +36,36 @@ async function detectLanguage({ model, processor }, Tensor, audio, firstSound) {
     ? 'german' : 'english';
 }
 
-async function processAudio(samples, sourceLanguage, live) {
+async function detectCompanion() {
+  if (self.location.hostname !== '127.0.0.1' || self.location.protocol !== 'http:') return false;
+  try {
+    const response = await fetch('./api/translation/status', { signal: AbortSignal.timeout(1000) });
+    return response.ok && (await response.json()).mode === 'google-2.0-companion';
+  } catch {
+    return false;
+  }
+}
+
+async function translateWithCompanion(text) {
+  if (!cloudEnabled) return;
+  try {
+    const response = await fetch('./api/translation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(15500)
+    });
+    if (response.ok) return (await response.json()).translation;
+  } catch {
+    // Keep the recording usable if the local service is unavailable.
+  }
+}
+
+async function processAudio(samples, sourceLanguage, live, captionEpoch) {
   const { transcribe, Tensor } = model;
   const duration = Math.ceil(samples.length / samplesPerSecond);
   for (let start = 0; start < samples.length; start += batchSize) {
+    if (captionEpoch !== epoch) return;
     const audio = samples.subarray(start, start + batchSize);
     const firstSound = audio.findIndex(sample => Math.abs(sample) > 0.0001);
     if (firstSound === -1) continue;
@@ -48,24 +76,36 @@ async function processAudio(samples, sourceLanguage, live) {
     const language = sourceLanguage === 'auto'
       ? await detectLanguage(transcribe, Tensor, audio, firstSound)
       : sourceLanguage;
+    if (captionEpoch !== epoch) return;
     const result = await transcribe(audio, { ...options, language, task: 'transcribe' });
     const text = result.text.trim();
+    if (captionEpoch !== epoch) return;
     if (!text) continue;
-    self.postMessage({ type: 'text', task: 'transcribe', text });
+    self.postMessage({ type: 'text', task: 'transcribe', text, epoch: captionEpoch });
 
     if (language === 'german') {
       phase = 'translate';
       report('Preparing English version from' + (live ? progress : ' recorded audio' + progress));
-      const result = await transcribe(audio, { ...options, language, task: 'translate' });
-      const english = result.text.trim();
-      if (english) self.postMessage({ type: 'text', task: 'translate', text: english, showEnglish: true });
+      let english = await translateWithCompanion(text);
+      if (captionEpoch !== epoch) return;
+      if (!english) {
+        const result = await transcribe(audio, { ...options, language, task: 'translate' });
+        english = result.text.trim();
+      }
+      if (english && captionEpoch === epoch) {
+        self.postMessage({ type: 'text', task: 'translate', text: english, showEnglish: true, epoch: captionEpoch });
+      }
     } else if (sourceLanguage === 'auto') {
-      self.postMessage({ type: 'text', task: 'translate', text });
+      self.postMessage({ type: 'text', task: 'translate', text, epoch: captionEpoch });
     }
   }
 }
 
 self.addEventListener('message', ({ data }) => {
+  if (data.type === 'clear') {
+    epoch = data.epoch;
+    return;
+  }
   queue = queue.then(async () => {
     if (data.type === 'end') {
       self.postMessage({ type: 'done' });
@@ -73,9 +113,9 @@ self.addEventListener('message', ({ data }) => {
     }
     if (!model) {
       phase = 'load';
-      model = await loadModel();
+      [model, cloudEnabled] = await Promise.all([loadModel(), detectCompanion()]);
     }
-    if (data.samples) await processAudio(data.samples, data.sourceLanguage, data.live);
+    if (data.samples) await processAudio(data.samples, data.sourceLanguage, data.live, data.epoch);
     if (data.live) report('Listening for speech…');
     else self.postMessage({ type: 'done' });
   }).catch(() => {

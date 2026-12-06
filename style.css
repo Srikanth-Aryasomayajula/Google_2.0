@@ -17,17 +17,32 @@ body {
 
 /* ───────── TOP BAR ───────── */
 .topbar {
+  position: relative;
+  z-index: 1;
   display: flex;
   justify-content: space-between;
   padding: 16px 24px;
   font-size: 14px;
 }
 
-.topbar a {
+.topbar a,
+.topbar .header-link {
   color: #e8eaed;
   text-decoration: none;
   margin-right: 16px;
 }
+
+.topbar .header-link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
+.topbar [href]:hover,
+.topbar .header-link:hover { text-decoration: underline; }
+#downloadLink[aria-disabled="true"] { cursor: default; }
 
 .top-right {
   display: flex;
@@ -191,22 +206,6 @@ video#preview {
   word-break: break-word;
 }
 
-a#downloadLink {
-  display: block;
-  text-align: center;
-  background: #27ae60;
-  color: white;
-  padding: 1em 2em;
-  border-radius: 5px;
-  text-decoration: none;
-  font-size: 1.1em;
-  margin: 2em auto 0 auto;
-  width: fit-content;
-}
-
-a#downloadLink:hover {
-  background: #219150;
-}
 /* ───────── LANGUAGE ───────── */
 .lang {
   margin-top: 24px;
@@ -329,7 +328,7 @@ a#downloadLink:hover {
 
 @media (max-width: 560px) {
   .topbar { padding: 12px; flex-wrap: wrap; gap: 12px; }
-  .topbar a { margin-right: 8px; }
+  .topbar a, .topbar .header-link { margin-right: 8px; }
   .top-right { gap: 8px; }
   .center { transform: none; padding: 40px 0; }
   .search-box input { min-width: 0; }

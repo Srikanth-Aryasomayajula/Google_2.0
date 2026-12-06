@@ -1,26 +1,51 @@
 # Google_2.0
 
-This page records a screen, window, or tab with optional microphone and shared audio. It transcribes German or English during the recording and translates German to English in the browser.
+This page records a screen, window, or tab with optional microphone and shared audio. It can transcribe German or English during a recording and translate German to English.
 
-## Record and view the live transcript
+## Use the page
 
-1. Open the site over HTTPS or open a local copy from localhost. To set the spoken language, select **Deutsch** below the search bar and choose **Auto-detect**, **German**, or **English**. Close the options when ready.
-2. Select **Google Search**, choose what to share, and turn on audio sharing if the browser offers it. Allow microphone access if you want your voice included.
-3. The original transcript appears on the left and the English translation appears on the right when German speech is translated. On narrower screens, both appear below the search controls.
-4. Select **I'm Feeling Lucky** to stop, or stop sharing through the browser. **Settings** then appears below the search controls and downloads the video. Any queued audio can finish processing after you stop.
+1. Select **Google Search**, choose what to share, and turn on audio sharing if the browser offers it. Allow microphone access if you want your voice included.
+2. Select **About** to start live transcription and translation. Selecting **About** before the first recording arms it for the next recording. The original transcript appears on the left and English appears on the right when German is translated. On narrower screens, both appear below the search controls.
+3. Select **Images** to clear both text panels. If live transcription is on, it continues with new audio.
+4. Select **I'm Feeling Lucky** to stop, or stop sharing through the browser. Select **Gmail** to download the video. Any queued audio can finish processing after you stop.
 
-Live transcription needs screen sharing and Web Audio. It processes segments of about 6–12 seconds plus inference time. The first run downloads roughly 100 MB, so text can take longer to appear while the model loads. A slower device can fall behind on long recordings. Recordings and transcripts are held in memory. Save what you need before reloading or replacing the recording. Only audio captured in the browser’s mix can be transcribed.
+Select **Deutsch** to choose **Auto-detect**, **German**, or **English**, open a saved video, or cancel transcription. To process an imported video, close the options and select **About**. Chrome for Android requires the phone’s screen recorder. Safari on iOS 27 exposes browser screen sharing. [Browser compatibility](https://web-platform-dx.github.io/web-features-explorer/features/screen-capture/) · [iPhone screen recording](https://support.apple.com/en-ie/102653) · [Android screen recording](https://support.google.com/android/answer/9075928?hl=en).
 
-## Use on an iPhone or Android phone
+## Use your own API keys on your computer
 
-Safari on iOS 27 exposes browser screen sharing. Chrome for Android requires the phone’s built-in screen recorder. If you have a saved video, select **Deutsch**, select **Open recording**, and choose the file. **Transcribe recording** processes that video after capture. [Browser compatibility](https://web-platform-dx.github.io/web-features-explorer/features/screen-capture/) · [iPhone screen recording](https://support.apple.com/en-ie/102653) · [Android screen recording](https://support.google.com/android/answer/9075928?hl=en).
+The public GitHub Pages site uses local Whisper for both transcription and translation. The optional local companion serves the same page and uses only the credentials configured by the person running it. Each user runs their own copy under their own computer account. Transcription runs in the browser in both modes. The companion sends German transcript text to the configured cloud providers. Recordings and raw audio stay on the device.
 
-## Local processing
+1. With Node.js 22 or newer, create a private `.google-2.0.env` file in your user folder, outside the repository. Add only the credentials for plans you choose to use. Leave the other values out.
 
-The page downloads the pinned Transformers.js runtime from jsDelivr and Whisper model files from Hugging Face when transcription starts. For imported MP4 and MOV files, Mediabunny prepares the primary audio track when extraction is supported. Browser caches may reuse these files. The app runs inference in a Web Worker and keeps audio, video, and transcripts on your device. It uses no API key or backend.
+   ```dotenv
+   GOOGLE_TRANSLATE_API_KEY=
+   DEEPL_API_DEVELOPER_KEY=
+   AZURE_TRANSLATOR_KEY=
+   AZURE_TRANSLATOR_REGION=
+   ```
 
-## Develop and publish
+   Existing DeepL API Free subscribers can set `DEEPL_API_FREE_KEY` in place of `DEEPL_API_DEVELOPER_KEY`. Azure keys should be for an **F0** Translator resource. Set its resource region when required.
 
-No package installation or compilation is required. Run `python -m http.server 8000` from the repository root and visit `http://localhost:8000`. Run `node --check script.js`, `node --check live-audio.js`, `node --check transcription-worker.js`, and `git diff --check` for static checks.
+2. From the repository directory, run this in PowerShell.
 
-GitHub Pages publishes from the root of `main`. Check the Pages deployment in the repository’s Actions tab after pushing. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+   ```powershell
+   node --env-file "$env:USERPROFILE\.google-2.0.env" translation-server.mjs
+   ```
+
+3. Open [the local page](http://127.0.0.1:8787/) while the companion is running. Run a transcription with **About** to use the configured providers.
+
+| Order | Provider | Included character allowance |
+| --- | --- | --- |
+| 1 | Google Cloud Translation Basic | First 500,000 characters per month credited. A billing-enabled project is required. [Pricing](https://cloud.google.com/products/translate/pricing) · [Setup](https://docs.cloud.google.com/translate/docs/setup) |
+| 2 | DeepL | Existing API Free accounts receive 500,000 per month. The current Developer plan includes 1,000,000 total, which does not renew. [DeepL plans](https://support.deepl.com/hc/en-us/articles/360021200939-DeepL-API-plans) |
+| 3 | Microsoft Azure Translator F0 | 2,000,000 characters per month. [Azure pricing](https://azure.microsoft.com/en-us/pricing/details/translator/) |
+
+The companion skips providers without keys or remaining allowance and falls through when a provider rejects a request or becomes unavailable. Whisper handles translation locally when every cloud option is unavailable. The companion persists character counts in `.google-2.0/translation-usage.json` in your user folder. Its monthly counters reset at the start of the month in Pacific Time, in line with Google Cloud’s billing calendar. The DeepL Developer counter carries over. These counters cover this companion’s requests only. If you share a billing account or have already used part of an allowance elsewhere, lower this app’s cap with `GOOGLE_TRANSLATE_CHARACTER_LIMIT`, `DEEPL_CHARACTER_LIMIT`, or `AZURE_TRANSLATOR_CHARACTER_LIMIT`. [Google Cloud billing intervals](https://docs.cloud.google.com/billing/docs/how-to/pricing-table).
+
+Choose the local-only public page for material you need to keep on-device. In particular, DeepL’s Developer terms allow retention of submitted text. [DeepL terms](https://www.deepl.com/en/pro-license).
+
+## Local model and development
+
+Live transcription processes segments of about 6–12 seconds plus inference time. The first run downloads roughly 100 MB of Whisper assets and runtime from Hugging Face and jsDelivr. Saved MP4 and MOV imports use Mediabunny to extract audio when supported. Recordings and captions remain in memory. Save anything you want to keep before reloading or replacing the recording.
+
+Run `node --test translation-server.test.mjs` to check quota rollover, fallback, and companion request handling. For local-only development, run `python -m http.server 8000` and open `http://localhost:8000`. GitHub Pages publishes the static files from the root of `main`. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).

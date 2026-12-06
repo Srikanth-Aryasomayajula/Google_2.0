@@ -6,7 +6,13 @@ class LiveAudioProcessor extends AudioWorkletProcessor {
     this.quietFrames = 0;
     this.hasAudio = false;
     this.active = true;
-    this.port.onmessage = () => {
+    this.epoch = 0;
+    this.port.onmessage = ({ data }) => {
+      if (data.type === 'clear') {
+        this.epoch = data.epoch;
+        this.resetBuffer();
+        return;
+      }
       this.active = false;
       this.sendAudio();
       this.port.postMessage({ type: 'end' });
@@ -16,8 +22,12 @@ class LiveAudioProcessor extends AudioWorkletProcessor {
   sendAudio() {
     if (this.hasAudio) {
       const samples = this.buffer.slice(0, this.length);
-      this.port.postMessage({ type: 'audio', samples }, [samples.buffer]);
+      this.port.postMessage({ type: 'audio', samples, epoch: this.epoch }, [samples.buffer]);
     }
+    this.resetBuffer();
+  }
+
+  resetBuffer() {
     this.length = 0;
     this.quietFrames = 0;
     this.hasAudio = false;

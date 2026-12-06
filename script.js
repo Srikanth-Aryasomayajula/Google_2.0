@@ -8,7 +8,6 @@ const preview = document.getElementById('preview');
 const downloadLink = document.getElementById('downloadLink');
 const recordingPanel = document.getElementById('recordingPanel');
 const language = document.getElementById('language');
-const transcribeBtn = document.getElementById('transcribeBtn');
 const cancelBtn = document.getElementById('cancelBtn');
 const transcriptionStatus = document.getElementById('transcriptionStatus');
 const liveResults = document.getElementById('liveResults');
@@ -25,11 +24,12 @@ let session;
 let videoUrl;
 let recordedAudio;
 let transcriptionJob;
+let transcriptionArmed = false;
 
 const canCapture = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
   && typeof MediaRecorder !== 'undefined';
 if (!canCapture) {
-  captureHint.textContent = 'Use your phone’s screen recorder, then select Open recording here to transcribe it.';
+  captureHint.textContent = 'Use your phone’s screen recorder, then open the video here. Close this panel and select About to transcribe it.';
 }
 
 function collectRecording(stream) {
@@ -75,10 +75,9 @@ function showTranscriptionStatus(message) {
 function clearRecording() {
   recordedAudio = undefined;
   recordingPanel.hidden = true;
-  transcribeBtn.hidden = true;
   preview.removeAttribute('src');
   preview.load();
-  downloadLink.hidden = true;
+  downloadLink.setAttribute('aria-disabled', 'true');
   downloadLink.removeAttribute('href');
   if (videoUrl) URL.revokeObjectURL(videoUrl);
   videoUrl = undefined;
@@ -89,13 +88,12 @@ function showRecording(video, audio, downloadName) {
   recordedAudio = audio;
   videoUrl = URL.createObjectURL(video);
   preview.src = videoUrl;
-  downloadLink.hidden = !downloadName;
   if (downloadName) {
     downloadLink.href = videoUrl;
     downloadLink.download = downloadName;
+    downloadLink.removeAttribute('aria-disabled');
   }
   recordingPanel.hidden = false;
-  transcribeBtn.hidden = !recordedAudio;
 }
 
 openBtn.addEventListener('click', () => recordingFile.click());
@@ -110,7 +108,33 @@ recordingFile.addEventListener('change', () => {
   }
   clearRecording();
   showRecording(file, file);
-  status.textContent = 'Recording opened on this device.';
+  status.textContent = 'Recording opened on this device. Close this panel and select About to transcribe it.';
+});
+
+document.getElementById('aboutBtn').addEventListener('click', () => {
+  if (transcriptionJob || session?.finishing) return;
+  if (session?.startedAt) {
+    transcriptionArmed = false;
+    startLiveTranscription(session);
+  } else if (recordedAudio && !session) {
+    transcriptionArmed = false;
+    transcribeSavedRecording();
+  } else {
+    transcriptionArmed = true;
+    showTranscriptionStatus('Transcription will start with your next screen recording.');
+  }
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  const job = transcriptionJob;
+  if (job?.capture) {
+    const message = { type: 'clear', epoch: ++job.epoch };
+    job.capture.liveNode?.port.postMessage(message);
+    job.worker?.postMessage(message);
+  } else if (job) {
+    finishTranscription(job, 'Transcription cleared.');
+  }
+  clearTranscript();
 });
 
 recordBtn.addEventListener('click', async () => {
@@ -162,10 +186,7 @@ recordBtn.addEventListener('click', async () => {
       if (context.audioWorklet && typeof OfflineAudioContext !== 'undefined') {
         try {
           await context.audioWorklet.addModule('./live-audio.js');
-          capture.liveNode = new AudioWorkletNode(context, 'live-audio', {
-            channelCount: 1,
-            channelCountMode: 'explicit'
-          });
+          capture.liveAvailable = true;
         } catch {
           // A worklet failure must not stop video and audio recording.
         }
@@ -187,8 +208,10 @@ recordBtn.addEventListener('click', async () => {
 
     clearRecording();
     stopBtn.disabled = false;
-    if (capture.liveNode) startLiveTranscription(capture);
-    else if (capture.mixedAudio) showTranscriptionStatus('Live transcription is unavailable here. You can transcribe the saved recording after stopping.');
+    if (transcriptionArmed) {
+      transcriptionArmed = false;
+      startLiveTranscription(capture);
+    }
     const audio = [
       hasSharedAudio && 'shared audio',
       capture.mic && 'microphone'
@@ -247,7 +270,6 @@ function finishTranscription(job, message) {
   job.worker?.terminate();
   transcriptionJob = undefined;
   transcriptionStatus.textContent = message;
-  transcribeBtn.disabled = false;
   cancelBtn.hidden = true;
   recordBtn.disabled = Boolean(session);
   openBtn.disabled = Boolean(session);
@@ -255,13 +277,12 @@ function finishTranscription(job, message) {
 }
 
 function beginTranscription(capture) {
-  const job = { capture, sourceLanguage: language.value };
+  const job = { capture, sourceLanguage: language.value, epoch: 0 };
   transcriptionJob = job;
   clearTranscript();
   transcript.lang = { german: 'de', english: 'en', auto: '' }[job.sourceLanguage];
   englishTitle.textContent = job.sourceLanguage === 'german' ? 'English translation' : 'English version';
   showTranscriptionStatus(capture ? 'Starting live transcription…' : 'Preparing audio…');
-  transcribeBtn.disabled = true;
   recordBtn.disabled = true;
   openBtn.disabled = true;
   language.disabled = true;
@@ -283,6 +304,8 @@ function startWorker(job) {
     if (transcriptionJob !== job) return;
     if (data.type === 'status') transcriptionStatus.textContent = data.message;
     if (data.type === 'text') {
+      if (data.epoch !== job.epoch) return;
+      liveResults.hidden = false;
       const target = data.task === 'translate' ? translation : transcript;
       const follow = target.scrollHeight - target.scrollTop - target.clientHeight < 16;
       target.textContent += (target.textContent ? '\n\n' : '') + data.text;
@@ -312,6 +335,21 @@ async function resampleLiveAudio(samples, sampleRate) {
 }
 
 function startLiveTranscription(capture) {
+  if (!capture.liveAvailable) {
+    showTranscriptionStatus(capture.mixedAudio
+      ? 'Live transcription is unavailable here. Select About after stopping to transcribe the recording.'
+      : 'No microphone or shared audio was captured.');
+    return;
+  }
+  try {
+    capture.liveNode = new AudioWorkletNode(capture.audioContext, 'live-audio', {
+      channelCount: 1,
+      channelCountMode: 'explicit'
+    });
+  } catch {
+    showTranscriptionStatus('Could not start live audio. Select About after stopping to transcribe the recording.');
+    return;
+  }
   const job = capture.liveJob = beginTranscription(capture);
   if (!startWorker(job)) return;
   job.audioQueue = Promise.resolve();
@@ -322,10 +360,10 @@ function startLiveTranscription(capture) {
       return;
     }
     job.audioQueue = job.audioQueue.then(async () => {
-      if (transcriptionJob !== job) return;
+      if (transcriptionJob !== job || data.epoch !== job.epoch) return;
       const samples = await resampleLiveAudio(data.samples, capture.audioContext.sampleRate);
-      if (transcriptionJob === job) {
-        job.worker.postMessage({ samples, live: true, sourceLanguage: job.sourceLanguage }, [samples.buffer]);
+      if (transcriptionJob === job && data.epoch === job.epoch) {
+        job.worker.postMessage({ samples, live: true, sourceLanguage: job.sourceLanguage, epoch: data.epoch }, [samples.buffer]);
       }
     }).catch(() => finishTranscription(job, 'Could not prepare live audio. The recording can still be transcribed after stopping.'));
   };
@@ -349,6 +387,7 @@ function releaseLiveNode(capture) {
   node.disconnect();
   node.port.close();
   capture.liveNode = undefined;
+  capture.liveConnected = false;
   capture.resolveLiveEnd?.();
 }
 
@@ -361,7 +400,7 @@ async function stopLiveTranscription(capture) {
       clearTimeout(timer);
       resolve();
     };
-    capture.liveNode.port.postMessage('end');
+    capture.liveNode.port.postMessage({ type: 'end' });
   });
   releaseLiveNode(capture);
   await job.audioQueue;
@@ -397,10 +436,10 @@ cancelBtn.addEventListener('click', () => {
   if (transcriptionJob) finishTranscription(transcriptionJob, 'Transcription canceled.');
 });
 
-transcribeBtn.addEventListener('click', async () => {
+async function transcribeSavedRecording() {
   if (!recordedAudio || session || transcriptionJob) return;
   if (typeof OfflineAudioContext === 'undefined') {
-    status.textContent = 'This browser has no Web Audio decoder. Try opening the recording in an updated browser.';
+    showTranscriptionStatus('This browser has no Web Audio decoder. Try opening the recording in an updated browser.');
     return;
   }
 
@@ -420,8 +459,8 @@ transcribeBtn.addEventListener('click', async () => {
       for (let i = 0; i < samples.length; i++) samples[i] += data[i] / decoded.numberOfChannels;
     }
 
-    if (startWorker(job)) job.worker.postMessage({ samples, sourceLanguage: job.sourceLanguage }, [samples.buffer]);
+    if (startWorker(job)) job.worker.postMessage({ samples, sourceLanguage: job.sourceLanguage, epoch: job.epoch }, [samples.buffer]);
   } catch {
     finishTranscription(job, 'Could not read the audio. Check that the video contains sound, or try an MP4 recording with AAC audio.');
   }
-});
+}
