@@ -11,15 +11,15 @@ const language = document.getElementById('language');
 const transcribeBtn = document.getElementById('transcribeBtn');
 const cancelBtn = document.getElementById('cancelBtn');
 const transcriptionStatus = document.getElementById('transcriptionStatus');
-const transcriptPanel = document.getElementById('transcriptPanel');
+const liveResults = document.getElementById('liveResults');
 const englishPanel = document.getElementById('englishPanel');
 const englishTitle = document.getElementById('englishTitle');
 const transcript = document.getElementById('transcript');
 const translation = document.getElementById('translation');
-const settings = document.getElementById('settings');
+const optionsDialog = document.getElementById('recordingOptions');
 
-document.getElementById('settingsBtn').addEventListener('click', () => settings.showModal());
-document.getElementById('closeSettings').addEventListener('click', () => settings.close());
+document.getElementById('optionsBtn').addEventListener('click', () => optionsDialog.showModal());
+document.getElementById('closeOptions').addEventListener('click', () => optionsDialog.close());
 
 let session;
 let videoUrl;
@@ -62,8 +62,14 @@ function clearTranscript() {
   transcriptionStatus.textContent = '';
   transcript.textContent = '';
   translation.textContent = '';
-  transcriptPanel.hidden = true;
+  liveResults.hidden = true;
+  transcript.hidden = true;
   englishPanel.hidden = true;
+}
+
+function showTranscriptionStatus(message) {
+  liveResults.hidden = false;
+  transcriptionStatus.textContent = message;
 }
 
 function clearRecording() {
@@ -72,6 +78,7 @@ function clearRecording() {
   transcribeBtn.hidden = true;
   preview.removeAttribute('src');
   preview.load();
+  downloadLink.hidden = true;
   downloadLink.removeAttribute('href');
   if (videoUrl) URL.revokeObjectURL(videoUrl);
   videoUrl = undefined;
@@ -109,7 +116,7 @@ recordingFile.addEventListener('change', () => {
 recordBtn.addEventListener('click', async () => {
   if (session || transcriptionJob) return;
   if (!canCapture) {
-    settings.showModal();
+    optionsDialog.showModal();
     return;
   }
 
@@ -181,7 +188,7 @@ recordBtn.addEventListener('click', async () => {
     clearRecording();
     stopBtn.disabled = false;
     if (capture.liveNode) startLiveTranscription(capture);
-    else if (capture.mixedAudio) transcriptionStatus.textContent = 'Live transcription is unavailable here. You can transcribe the saved recording after stopping.';
+    else if (capture.mixedAudio) showTranscriptionStatus('Live transcription is unavailable here. You can transcribe the saved recording after stopping.');
     const audio = [
       hasSharedAudio && 'shared audio',
       capture.mic && 'microphone'
@@ -230,7 +237,7 @@ async function finishRecording(capture) {
   showRecording(video.blob, mixedAudio, 'recording-' + date + '.' + extension);
   status.textContent = video.error ? 'Recording ended early. A partial video is available.' : 'Recording ready.';
   if (!recordedAudio && !capture.mixedAudio) {
-    transcriptionStatus.textContent = 'There is no captured audio available for transcription.';
+    showTranscriptionStatus('There is no captured audio available for transcription.');
   }
 }
 
@@ -253,7 +260,7 @@ function beginTranscription(capture) {
   clearTranscript();
   transcript.lang = { german: 'de', english: 'en', auto: '' }[job.sourceLanguage];
   englishTitle.textContent = job.sourceLanguage === 'german' ? 'English translation' : 'English version';
-  transcriptionStatus.textContent = capture ? 'Starting live transcription…' : 'Preparing audio…';
+  showTranscriptionStatus(capture ? 'Starting live transcription…' : 'Preparing audio…');
   transcribeBtn.disabled = true;
   recordBtn.disabled = true;
   openBtn.disabled = true;
@@ -277,9 +284,11 @@ function startWorker(job) {
     if (data.type === 'status') transcriptionStatus.textContent = data.message;
     if (data.type === 'text') {
       const target = data.task === 'translate' ? translation : transcript;
+      const follow = target.scrollHeight - target.scrollTop - target.clientHeight < 16;
       target.textContent += (target.textContent ? '\n\n' : '') + data.text;
-      transcriptPanel.hidden = false;
+      if (target === transcript) transcript.hidden = false;
       if (data.showEnglish) englishPanel.hidden = false;
+      if (follow) target.scrollTop = target.scrollHeight;
     }
     if (data.type === 'done') {
       finishTranscription(job, transcript.textContent ? 'Transcription complete.' : 'No speech detected.');
@@ -391,10 +400,11 @@ cancelBtn.addEventListener('click', () => {
 transcribeBtn.addEventListener('click', async () => {
   if (!recordedAudio || session || transcriptionJob) return;
   if (typeof OfflineAudioContext === 'undefined') {
-    transcriptionStatus.textContent = 'This browser has no Web Audio decoder. Try opening the recording in an updated browser.';
+    status.textContent = 'This browser has no Web Audio decoder. Try opening the recording in an updated browser.';
     return;
   }
 
+  optionsDialog.close();
   const job = beginTranscription();
 
   try {

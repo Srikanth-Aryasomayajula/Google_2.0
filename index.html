@@ -40,22 +40,35 @@
         <button id="recordBtn" type="button">Google Search</button>
         <button id="stopBtn" type="button" disabled>I'm Feeling Lucky</button>
       </div>
-      <div class="lang">Google offered in: <a>Deutsch</a></div>
+      <div class="lang">Google offered in: <button id="optionsBtn" type="button" aria-haspopup="dialog">Deutsch</button></div>
+      <a id="downloadLink" download hidden>Settings</a>
+
+      <aside id="liveResults" class="live-results" aria-label="Transcription" hidden>
+        <section class="caption-panel original-panel" aria-labelledby="originalTitle">
+          <h2 id="originalTitle">Original transcript</h2>
+          <p id="transcriptionStatus" class="caption-status" role="status"></p>
+          <p id="transcript" class="caption-text" tabindex="0" hidden></p>
+        </section>
+        <section id="englishPanel" class="caption-panel english-panel" aria-labelledby="englishTitle" hidden>
+          <h2 id="englishTitle">English translation</h2>
+          <p id="translation" class="caption-text" lang="en" tabindex="0"></p>
+        </section>
+      </aside>
     </main>
 
     <footer class="footer">
       <div class="footer-top">Germany</div>
       <div class="footer-bottom">
         <div><a>Advertising</a><a>Business</a><a>How Search works</a></div>
-        <div><a>Privacy</a><a>Terms</a><button type="button" id="settingsBtn">Settings</button></div>
+        <div><a>Privacy</a><a>Terms</a></div>
       </div>
     </footer>
   </div>
 
-  <dialog id="settings" aria-labelledby="settingsTitle">
+  <dialog id="recordingOptions" aria-labelledby="optionsTitle">
     <div class="dialog-heading">
-      <h2 id="settingsTitle">Recording and transcript</h2>
-      <button id="closeSettings" type="button">Close</button>
+      <h2 id="optionsTitle">Recording options</h2>
+      <button id="closeOptions" type="button">Close</button>
     </div>
     <div class="dialog-controls">
       <label for="language">Spoken language</label>
@@ -71,21 +84,9 @@
     <p id="status" role="status"></p>
     <section id="recordingPanel" aria-label="Saved recording" hidden>
       <video id="preview" controls playsinline preload="metadata"></video>
-      <a id="downloadLink" download>Download video</a>
       <button id="transcribeBtn" type="button" hidden>Transcribe recording</button>
     </section>
     <button id="cancelBtn" type="button" hidden>Cancel transcription</button>
-    <p id="transcriptionStatus" role="status"></p>
-    <div id="transcriptPanel" class="transcripts" hidden>
-      <section>
-        <h3>Original transcript</h3>
-        <p id="transcript"></p>
-      </section>
-      <section id="englishPanel" hidden>
-        <h3 id="englishTitle">English translation</h3>
-        <p id="translation" lang="en"></p>
-      </section>
-    </div>
   </dialog>
 </body>
 </html>

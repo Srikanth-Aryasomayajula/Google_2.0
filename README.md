@@ -4,16 +4,16 @@ This page records a screen, window, or tab with optional microphone and shared a
 
 ## Record and view the live transcript
 
-1. Open the site over HTTPS or open a local copy from localhost. Open **Settings** in the footer to choose **Auto-detect**, **German**, or **English**. Close the panel when ready.
+1. Open the site over HTTPS or open a local copy from localhost. To set the spoken language, select **Deutsch** below the search bar and choose **Auto-detect**, **German**, or **English**. Close the options when ready.
 2. Select **Google Search**, choose what to share, and turn on audio sharing if the browser offers it. Allow microphone access if you want your voice included.
-3. Open **Settings** any time during the recording to see the original transcript and English translation as they arrive. Closing the panel keeps the recording and transcription running.
-4. Close the panel and select **I'm Feeling Lucky** to stop. You can also stop sharing through the browser. Reopen **Settings** to see the final text or download the video. Any queued audio can finish processing after you stop.
+3. The original transcript appears on the left and the English translation appears on the right when German speech is translated. On narrower screens, both appear below the search controls.
+4. Select **I'm Feeling Lucky** to stop, or stop sharing through the browser. **Settings** then appears below the search controls and downloads the video. Any queued audio can finish processing after you stop.
 
 Live transcription needs screen sharing and Web Audio. It processes segments of about 6–12 seconds plus inference time. The first run downloads roughly 100 MB, so text can take longer to appear while the model loads. A slower device can fall behind on long recordings. Recordings and transcripts are held in memory. Save what you need before reloading or replacing the recording. Only audio captured in the browser’s mix can be transcribed.
 
 ## Use on an iPhone or Android phone
 
-Safari on iOS 27 exposes browser screen sharing. Chrome for Android requires the phone’s built-in screen recorder. If you have a saved video, open **Settings**, select **Open recording**, and choose the file. **Transcribe recording** processes that video after capture. [Browser compatibility](https://web-platform-dx.github.io/web-features-explorer/features/screen-capture/) · [iPhone screen recording](https://support.apple.com/en-ie/102653) · [Android screen recording](https://support.google.com/android/answer/9075928?hl=en).
+Safari on iOS 27 exposes browser screen sharing. Chrome for Android requires the phone’s built-in screen recorder. If you have a saved video, select **Deutsch**, select **Open recording**, and choose the file. **Transcribe recording** processes that video after capture. [Browser compatibility](https://web-platform-dx.github.io/web-features-explorer/features/screen-capture/) · [iPhone screen recording](https://support.apple.com/en-ie/102653) · [Android screen recording](https://support.google.com/android/answer/9075928?hl=en).
 
 ## Local processing
 
