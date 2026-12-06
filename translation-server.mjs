@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -150,8 +151,9 @@ function json(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-export function createCompanionServer(providers, usagePath, fetchProvider) {
+export function createCompanionServer(providers, usagePath, fetchProvider, onProviderChange = () => {}) {
   const translate = createTranslationService(providers, usagePath, fetchProvider);
+  let activeProvider;
   return createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -197,6 +199,11 @@ export function createCompanionServer(providers, usagePath, fetchProvider) {
         response.on('close', () => abort.abort());
         const result = await translate(text, abort.signal);
         if (!response.destroyed) {
+          const provider = result?.provider ?? 'No cloud provider available (local Whisper fallback)';
+          if (provider !== activeProvider) {
+            activeProvider = provider;
+            onProviderChange(provider);
+          }
           if (result) json(response, 200, result);
           else json(response, 503, { error: 'No cloud translation provider is available.' });
         }
@@ -218,10 +225,33 @@ export function createCompanionServer(providers, usagePath, fetchProvider) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = 8787;
+  const address = 'http://127.0.0.1:' + port + '/';
   const usagePath = join(homedir(), '.google-2.0', 'translation-usage.json');
   const providers = configuredProviders(process.env);
-  createCompanionServer(providers, usagePath).listen(port, '127.0.0.1', () => {
-    console.log('Open http://127.0.0.1:' + port + '/');
-    console.log('Cloud translation providers: ' + (providers.map(provider => provider.name).join(', ') || 'none'));
+  const server = createCompanionServer(providers, usagePath, undefined, provider => {
+    console.log('Translation provider: ' + provider);
+  });
+  server.on('error', error => {
+    console.error(error.code === 'EADDRINUSE'
+      ? 'The local address is already in use. Close the other app window before restarting.'
+      : 'Could not start the local app (' + error.code + ').');
+    process.exitCode = 1;
+  });
+  server.listen(port, '127.0.0.1', () => {
+    console.log('Open ' + address);
+    if (providers.length) {
+      console.log('Keys loaded for: ' + providers.map(provider => provider.name).join(', '));
+    } else {
+      console.log('No provider keys in the environment. Translation uses local Whisper.');
+    }
+    if (process.platform === 'win32' && process.argv.includes('--open')) {
+      const browserEnv = { ...process.env };
+      for (const name of ['GOOGLE_TRANSLATE_API_KEY', 'DEEPL_API_FREE_KEY', 'DEEPL_API_DEVELOPER_KEY', 'AZURE_TRANSLATOR_KEY']) {
+        delete browserEnv[name];
+      }
+      execFile('rundll32.exe', ['url.dll,FileProtocolHandler', address], { env: browserEnv, windowsHide: true }, error => {
+        if (error) console.log('Open ' + address + ' in your browser.');
+      });
+    }
   });
 }

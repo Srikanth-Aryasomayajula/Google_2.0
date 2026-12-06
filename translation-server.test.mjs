@@ -88,11 +88,12 @@ test('the companion only accepts same-origin text and does not serve credentials
   const path = await usageFile(t);
   const providers = configuredProviders({ GOOGLE_TRANSLATE_API_KEY: 'test-google' });
   let calls = 0;
+  const activeProviders = [];
   const server = createCompanionServer(providers, path, async (url, request) => {
     calls++;
     assert.equal(JSON.parse(request.body).q, 'Grüße');
     return providerResponse(url);
-  }).listen(0, '127.0.0.1');
+  }, provider => activeProviders.push(provider)).listen(0, '127.0.0.1');
   t.after(() => new Promise(resolve => server.close(resolve)));
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -111,6 +112,7 @@ test('the companion only accepts same-origin text and does not serve credentials
     body: JSON.stringify({ text: 'Grüße' })
   });
   assert.deepEqual(await reply.json(), { translation: 'Hello!', provider: 'Google Translate' });
+  assert.deepEqual(activeProviders, ['Google Translate']);
   assert.equal((await fetch(origin + '/.env')).status, 404);
   assert.equal((await fetch(origin + '/translation-server.mjs')).status, 404);
   assert.equal(calls, 1);

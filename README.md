@@ -15,24 +15,17 @@ Select **Deutsch** to choose **Auto-detect**, **German**, or **English**, open a
 
 The public GitHub Pages site uses local Whisper for both transcription and translation. The optional local companion serves the same page and uses only the credentials configured by the person running it. Each user runs their own copy under their own computer account. Transcription runs in the browser in both modes. The companion sends German transcript text to the configured cloud providers. Recordings and raw audio stay on the device.
 
-1. With Node.js 22 or newer, create a private `.google-2.0.env` file in your user folder, outside the repository. Add only the credentials for plans you choose to use. Leave the other values out.
+1. Generate a key for any provider you want to use. A single key is enough to start. For Google, enable Cloud Translation Basic on a billing-enabled project and restrict the key to the Cloud Translation API. For Azure, choose an **F0** Translator resource. [Google setup](https://docs.cloud.google.com/translate/docs/setup) · [Google key restrictions](https://docs.cloud.google.com/docs/authentication/api-keys) · [DeepL keys](https://support.deepl.com/hc/en-us/articles/360020695820-API-key-for-DeepL-API) · [Azure keys](https://learn.microsoft.com/en-us/azure/ai-services/translator/how-to-create-translator-resource).
+2. In Windows, search for **Edit environment variables for your account**. Under **User variables**, add the matching variable and paste its value. Each person's Windows account can have different values.
 
-   ```dotenv
-   GOOGLE_TRANSLATE_API_KEY=
-   DEEPL_API_DEVELOPER_KEY=
-   AZURE_TRANSLATOR_KEY=
-   AZURE_TRANSLATOR_REGION=
-   ```
+   | Provider | User environment variable |
+   | --- | --- |
+   | Google Cloud Translation Basic | `GOOGLE_TRANSLATE_API_KEY` |
+   | DeepL API Developer | `DEEPL_API_DEVELOPER_KEY` |
+   | Existing DeepL API Free account | `DEEPL_API_FREE_KEY` |
+   | Microsoft Azure Translator F0 | `AZURE_TRANSLATOR_KEY` and, for regional resources, `AZURE_TRANSLATOR_REGION` |
 
-   Existing DeepL API Free subscribers can set `DEEPL_API_FREE_KEY` in place of `DEEPL_API_DEVELOPER_KEY`. Azure keys should be for an **F0** Translator resource. Set its resource region when required.
-
-2. From the repository directory, run this in PowerShell.
-
-   ```powershell
-   node --env-file "$env:USERPROFILE\.google-2.0.env" translation-server.mjs
-   ```
-
-3. Open [the local page](http://127.0.0.1:8787/) while the companion is running. Run a transcription with **About** to use the configured providers.
+3. With Node.js 22 or newer installed, double-click **start-local.cmd** from File Explorer. It opens [the local page](http://127.0.0.1:8787/) and lists the providers whose keys it loaded. Keep its window open and select **About** on the page to transcribe. The window reports which provider handled the translation or whether the app fell back to Whisper. Restart the launcher after changing any keys. If you prefer a terminal, open a fresh one and run `node translation-server.mjs` from the repository directory.
 
 | Order | Provider | Included character allowance |
 | --- | --- | --- |
