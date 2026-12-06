@@ -1,103 +1,62 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8" />
-    <title>Home</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    
-    <!-- Inter is closest public font -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
-    
-    <!-- Favicon: microphone -->
-    <link rel="icon"
-          href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%221em%22 font-size=%2280%22>🎙️</text></svg>"> 
-    
-    <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' https://cdn.jsdelivr.net; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark">
+  <title>Screen Notes</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
 </head>
-
 <body>
-	<main>		
-		<div class="page">
-		
-			<!-- TOP BAR -->
-			<header class="topbar">
-				<div class="top-left">
-					<a href="https://www.google.com/">About</a>
-					<a href="https://www.google.com/">Store</a>
-				</div>
-			<div class="top-right">
-				<a href="https://www.google.com/">Gmail</a>
-				<a href="https://www.google.com/">Images</a>
-				<div href="https://www.google.com/" class="apps">⋮⋮⋮</div>
-				<div href="https://www.google.com/" class="profile">S</div>
-			</div>
-			</header>
-		
-			<!-- CENTER -->
-			<div class="center">
-				<!-- OPTION A: text logo (closest possible) -->
-				<h1 class="logo">Google</h1>
-			
-				<!-- OPTION B (perfect): replace h1 with SVG -->
-				<!-- <img src="google-wordmark.svg" class="logo-img" />  -->
-			
-				<!-- SEARCH BAR -->
-				<div class="search-box">
-					<span class="plus">+</span>
-					<input type="text" />
-					<div class="icons">
-					🎤 ⌖
-					</div>
-					<div class="ai">AI Mode</div>
-				</div>
-			
-				<!-- BUTTONS -->
-				<div class="buttons">
-					<button id="recordBtn">Google Search</button>
-					<button id="stopBtn" disabled>I'm Feeling Lucky</button>
-					<span id="status" style="display:none">Idle</span>
-				</div>
-			
-				<!-- LANG LINE -->
-				<div class="lang">
-					Google offered in: <a>Deutsch</a>
-				</div>
-				
-				<video id="preview" style="display:none; width:40%;" controls playsinline></video>
-				
-				<!-- <div class="subtitle-section">
-					
-					<h2>Subtitles (German only)</h2>
-					<div id="subtitles" class="subtitle-box"></div>
-					<h2>Translation (English)</h2>
-					<div id="translations" class="subtitle-box"></div>
-				</div> -->
-				
-				<a id="downloadLink" download="recording.webm" style="display:none">Settings</a>
-				
-			</div>
-		
-			<!-- FOOTER -->
-			<footer class="footer">
-				<div class="footer-top">Germany</div>
-				<div class="footer-bottom">
-					<div>
-					<a>Advertising</a>
-					<a>Business</a>
-					<a>How Search works</a>
-					</div>
-					<div>
-					<a>Privacy</a>
-					<a>Terms</a>
-					<a>Settings</a>
-					</div>
-				</div>
-			</footer>
-		
-		</div>
-    </main>
-	<script src="script.js"></script>
+  <header class="topbar">
+    <span class="brand">Screen Notes</span>
+    <div class="profile" aria-label="Profile initial S">S</div>
+  </header>
+
+  <main>
+    <section class="capture" aria-labelledby="title">
+      <h1 id="title">Screen <span>Notes</span></h1>
+      <div class="language">
+        <label for="language">Spoken language</label>
+        <select id="language">
+          <option value="auto">Auto-detect</option>
+          <option value="german">German</option>
+          <option value="english">English</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button id="recordBtn" type="button">Record screen</button>
+        <button id="stopBtn" type="button" disabled>Stop recording</button>
+      </div>
+      <p class="hint">To capture call audio, enable audio sharing in the browser’s share dialog.</p>
+      <p id="status" role="status"></p>
+    </section>
+
+    <section id="recordingPanel" class="results" aria-labelledby="recordingTitle" hidden>
+      <h2 id="recordingTitle">Recording</h2>
+      <video id="preview" controls playsinline></video>
+      <div class="actions result-actions">
+        <a id="downloadLink" class="button" download>Download video</a>
+        <button id="transcribeBtn" type="button" hidden>Transcribe on this device</button>
+        <button id="cancelBtn" type="button" hidden>Cancel transcription</button>
+      </div>
+      <p id="transcriptionStatus" role="status"></p>
+      <div id="transcriptPanel" class="transcripts" hidden>
+        <section>
+          <h3>Original transcript</h3>
+          <p id="transcript"></p>
+        </section>
+        <section id="englishPanel" hidden>
+          <h3 id="englishTitle">English translation</h3>
+          <p id="translation" lang="en"></p>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer>Recordings and transcripts stay in this browser.</footer>
 </body>
 </html>

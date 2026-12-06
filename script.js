@@ -1,236 +1,242 @@
-let mediaRecorder, audioStream, screenStream, combinedStream;
-let chunks = [];
-let recognition;
-let transcription = [], translation = [];
-let langDetected = '';
-let recLang = 'de-DE'; // start with German as default
-let recording = false;
-let lastAudioAt = Date.now();
-const SIXTY_MIN = 60 * 60 * 1000; // 60 minutes in ms
-let recActive = false; // guards duplicate starts
-
-// Init DOM
 const recordBtn = document.getElementById('recordBtn');
 const stopBtn = document.getElementById('stopBtn');
 const status = document.getElementById('status');
 const preview = document.getElementById('preview');
-const subtitles = document.getElementById('subtitles');
-const translations = document.getElementById('translations');
 const downloadLink = document.getElementById('downloadLink');
+const recordingPanel = document.getElementById('recordingPanel');
+const language = document.getElementById('language');
+const transcribeBtn = document.getElementById('transcribeBtn');
+const cancelBtn = document.getElementById('cancelBtn');
+const transcriptionStatus = document.getElementById('transcriptionStatus');
+const transcriptPanel = document.getElementById('transcriptPanel');
+const englishPanel = document.getElementById('englishPanel');
+const englishTitle = document.getElementById('englishTitle');
+const transcript = document.getElementById('transcript');
+const translation = document.getElementById('translation');
 
-// Returns the best language code for recognition based on given phrase (heuristic)
-function guessLang(text) {
-  const de = /[äöüß]|(wie|und|ich|nicht|dass|sie|er|wir|haben|kann|mit|für|auf|bei|daß)\b/i;
-  return de.test(text) ? 'de-DE' : 'en-US';
+let session;
+let videoUrl;
+let recordedAudio;
+let transcriptionJob;
+
+function collectRecording(stream) {
+  const recorder = new MediaRecorder(stream);
+  const chunks = [];
+  let error;
+  recorder.addEventListener('dataavailable', event => {
+    if (event.data.size) chunks.push(event.data);
+  });
+  recorder.addEventListener('error', event => {
+    error = event.error;
+  });
+  const result = new Promise(resolve => {
+    recorder.addEventListener('stop', () => {
+      const type = recorder.mimeType || chunks[0]?.type;
+      resolve({ blob: new Blob(chunks, { type }), error });
+    }, { once: true });
+  });
+  return { recorder, result };
 }
 
-// Start Recording
-recordBtn.onclick = async function() {
-  try {
-    audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-
-    audioStream.getAudioTracks().forEach(t =>
-      t.applyConstraints({
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: false
-      })
-    );
-
-    // Get screen and audio streams
-    screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: { systemAudio: "include" }
-    });
-    
-    // --- MIX SYSTEM + MIC AUDIO INTO ONE TRACK ---
-    const audioCtx = new AudioContext();
-    const dest = audioCtx.createMediaStreamDestination();
-    
-    const systemSource = screenStream.getAudioTracks().length
-      ? audioCtx.createMediaStreamSource(screenStream)
-      : null;
-    
-    const micSource = audioCtx.createMediaStreamSource(audioStream);
-    
-    if (systemSource) systemSource.connect(dest);
-    //micSource.connect(dest);
-    
-    const micGain = audioCtx.createGain();
-    micGain.gain.value = 0.8; // You can tweak between 0.6–1.0
-    micSource.connect(micGain).connect(dest);
-
-    
-    // Final mixed stream = video from screen + mixed audio
-    combinedStream = new MediaStream([
-      ...screenStream.getVideoTracks(),
-      ...dest.stream.getAudioTracks()     // <-- one mixed track
-    ]);
-    
-    audioStream.getAudioTracks().forEach(t =>
-      t.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false })
-    );
-    // combinedStream.getAudioTracks().forEach(t => t.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }));
-
-    chunks = [];
-    transcription = [];
-    translation = [];
-    langDetected = '';
-    // subtitles.textContent = '';
-    // translations.textContent = '';
-    downloadLink.style.display = "none";
-    status.textContent = 'WIP';
-
-    // Init MediaRecorder
-    mediaRecorder = new MediaRecorder(combinedStream);
-    mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-    mediaRecorder.onstop = showRecording;
-    mediaRecorder.start();
-
-    // Start Speech Recognition (auto lang)
-    initRecognition();
-
-    recordBtn.disabled = true;
-    stopBtn.disabled = false;
-    recording = true;
-  } catch (err) {
-    status.textContent = 'Error: ' + err.message;
+function closeCapture(capture) {
+  for (const stream of [capture.display, capture.mic, capture.mixedAudio]) {
+    stream?.getTracks().forEach(track => track.stop());
   }
-};
-
-// Stop Recording
-stopBtn.onclick = function() {
-  if (mediaRecorder) mediaRecorder.stop();
-  if (recognition) recognition.stop();
-  if (screenStream) screenStream.getTracks().forEach(t => t.stop());
-  if (audioStream) audioStream.getTracks().forEach(t => t.stop());
-  status.textContent = 'Processing...';
-  recordBtn.disabled = false;
-  stopBtn.disabled = true;
-  preview.style.display = 'block';
-  recording = false;
-};
-
-// Show Recorded Video
-function showRecording() {
-  let blob = new Blob(chunks, { type: "video/webm" });
-  let url = URL.createObjectURL(blob);
-  preview.src = url;
-  downloadLink.href = url;
-
-  // Generate filename: DD-MM-YYYY_HH-MM-SS.webm
-  let now = new Date();
-  let pad = n => n.toString().padStart(2, '0');
-  let filename = 
-    `${pad(now.getDate())}-${pad(now.getMonth()+1)}-${now.getFullYear()}_` +
-    `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}.webm`;
-
-  downloadLink.download = filename;
-  downloadLink.style.display = "block";
-  status.textContent = 'Done';
-
+  capture.audioContext?.close().catch(() => {});
 }
 
-// Initialize Speech Recognition
-function initRecognition() {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    status.textContent = "SpeechRecognition not supported in this browser.";
+function clearTranscript() {
+  transcriptionStatus.textContent = '';
+  transcript.textContent = '';
+  translation.textContent = '';
+  transcriptPanel.hidden = true;
+  englishPanel.hidden = true;
+}
+
+function clearRecording() {
+  recordedAudio = undefined;
+  recordingPanel.hidden = true;
+  transcribeBtn.hidden = true;
+  preview.removeAttribute('src');
+  preview.load();
+  downloadLink.removeAttribute('href');
+  if (videoUrl) URL.revokeObjectURL(videoUrl);
+  videoUrl = undefined;
+  clearTranscript();
+}
+
+recordBtn.addEventListener('click', async () => {
+  if (session || transcriptionJob) return;
+  if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
+    status.textContent = 'Screen recording requires a supported desktop browser on HTTPS or localhost.';
     return;
   }
-  recognition = new SpeechRecognition();
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.lang = recLang; // Start with German as default
 
-  recognition.onresult = async function(event) {
-    lastAudioAt = Date.now();
-    // Build one interim string per event to avoid overwrites
-    let interimText = '';
-  
-    for (let i = event.resultIndex; i < event.results.length; ++i) {
-      const res = event.results[i];
-      const txt = res[0].transcript.trim();
-  
-      if (res.isFinal) {
-        // 1) Persist final German text
-        transcription.push(txt);
-  
-        // 2) Translate this final segment DE -> EN immediately
-        //    Append a placeholder first so UI updates even if translation is slow
-        translation.push('…');
-        const thisIndex = translation.length - 1;
-  
-        try {
-          const translated = await translateText(txt, 'de', 'en');
-          translation[thisIndex] = translated || '[No translation]';
-        } catch (e) {
-          translation[thisIndex] = '[Translation error]';
-        }
-      } else {
-        // Accumulate interim text for display only (not persisted)
-        interimText += txt + ' ';
-      }
-    }
-  
-    // Update UI exactly once per event:
-    // - Subtitles: all final lines + current interim preview
-    const finals = transcription.join('\n');
-    subtitles.textContent = interimText
-      ? finals + '\n' + interimText.trim()
-      : finals;
-  
-    // - Translations: only finalized translated lines (same count as transcription)
-    translations.textContent = translation.join('\n');
-  };
+  const capture = {};
+  session = capture;
+  recordBtn.disabled = true;
+  status.textContent = 'Choose a screen, window, or tab to share.';
 
-  recognition.onerror = function(ev) {
-    const silentFor = Date.now() - lastAudioAt;
-    if (silentFor >= SIXTY_MIN) {
-      status.textContent = 'Speech recognition error: ' + ev.error;
-    } else {
-      // Suppress visible errors before 60 min; attempt silent restart
-      if (recording) {
-        try { recognition.stop(); } catch {}
-      }
-    }
-  };
-
-  recognition.onend = function() {
-    if (recording) recognition.start();
-  };
-
-  recognition.start();
-}
-
-/*
-// LibreTranslate API for translation (de→en)
-async function translateText(text, from = 'auto', to = 'en') {
-  if (!text || !text.trim()) return '';
   try {
-    const resp = await fetch('https://translate.argosopentech.com/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        q: text,
-        source: from,      // 'auto' or 'de'
-        target: to,        // 'en'
-        format: 'text',
-        alternatives: 1,   // optional; set to 3 if you want more
-        api_key: ''        // optional; required on some instances
-      })
+    capture.display = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: true,
+      systemAudio: 'include'
     });
 
-    if (!resp.ok) {
-      console.error('Translate HTTP error', resp.status, await resp.text().catch(() => ''));
-      return '[Translation failed]';
+    try {
+      capture.mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      });
+    } catch {
+      // The selected surface can still provide audio if the mic is denied.
     }
-    const data = await resp.json();
-    return (data && data.translatedText) ? data.translatedText : '[No translation]';
-  } catch (e) {
-    console.error('Translate fetch error', e);
-    return '[Translation error]';
+
+    const [videoTrack] = capture.display.getVideoTracks();
+    if (videoTrack.readyState !== 'live') throw new Error('Screen sharing ended before recording started.');
+
+    const hasSharedAudio = capture.display.getAudioTracks().length > 0;
+    const tracks = [videoTrack];
+    if (hasSharedAudio || capture.mic) {
+      const context = capture.audioContext = new AudioContext();
+      await context.resume();
+      const mixed = context.createMediaStreamDestination();
+      capture.mixedAudio = mixed.stream;
+      if (hasSharedAudio) context.createMediaStreamSource(capture.display).connect(mixed);
+      if (capture.mic) {
+        const gain = context.createGain();
+        gain.gain.value = 0.8;
+        context.createMediaStreamSource(capture.mic).connect(gain).connect(mixed);
+      }
+      tracks.push(...mixed.stream.getAudioTracks());
+      try {
+        capture.audio = collectRecording(mixed.stream);
+        capture.audio.recorder.start(1000);
+      } catch {
+        capture.audio = undefined;
+      }
+    }
+
+    capture.video = collectRecording(new MediaStream(tracks));
+    capture.video.recorder.addEventListener('stop', () => finishRecording(capture), { once: true });
+    videoTrack.addEventListener('ended', () => finishRecording(capture), { once: true });
+    capture.startedAt = new Date();
+    capture.video.recorder.start(1000);
+
+    clearRecording();
+    stopBtn.disabled = false;
+    const audio = [
+      hasSharedAudio && 'shared audio',
+      capture.mic && 'microphone'
+    ].filter(Boolean).join(' and ');
+    status.textContent = audio ? 'Recording with ' + audio + '.' : 'Recording video only.';
+  } catch (error) {
+    closeCapture(capture);
+    session = undefined;
+    recordBtn.disabled = false;
+    status.textContent = error.name === 'NotAllowedError'
+      ? 'Screen sharing was canceled or blocked.'
+      : 'Could not start recording. ' + error.message;
   }
-} */
+});
 
+stopBtn.addEventListener('click', () => {
+  if (session) finishRecording(session);
+});
 
+async function finishRecording(capture) {
+  if (session !== capture || capture.finishing) return;
+  capture.finishing = true;
+  stopBtn.disabled = true;
+  status.textContent = 'Preparing recording…';
+
+  for (const entry of [capture.video, capture.audio]) {
+    if (entry && entry.recorder.state !== 'inactive') entry.recorder.stop();
+  }
+  const [video, audio] = await Promise.all([capture.video.result, capture.audio?.result]);
+  closeCapture(capture);
+
+  session = undefined;
+  recordBtn.disabled = false;
+  if (!video.blob.size) {
+    status.textContent = 'The browser did not produce a video. Try recording again.';
+    return;
+  }
+
+  recordedAudio = audio?.blob.size && !audio.error ? audio.blob : undefined;
+  videoUrl = URL.createObjectURL(video.blob);
+  preview.src = videoUrl;
+  downloadLink.href = videoUrl;
+  const extension = video.blob.type.includes('mp4') ? 'mp4' : 'webm';
+  const date = capture.startedAt.toISOString().slice(0, 19).replaceAll(':', '-');
+  downloadLink.download = 'recording-' + date + '.' + extension;
+  recordingPanel.hidden = false;
+  transcribeBtn.hidden = !recordedAudio;
+  status.textContent = video.error ? 'Recording ended early. A partial video is available.' : 'Recording ready.';
+  if (!recordedAudio) transcriptionStatus.textContent = 'There is no captured audio available for transcription.';
+}
+
+function finishTranscription(job, message) {
+  if (transcriptionJob !== job) return;
+  job.worker?.terminate();
+  transcriptionJob = undefined;
+  transcriptionStatus.textContent = message;
+  transcribeBtn.disabled = false;
+  cancelBtn.hidden = true;
+  recordBtn.disabled = false;
+  language.disabled = false;
+}
+
+cancelBtn.addEventListener('click', () => {
+  if (transcriptionJob) finishTranscription(transcriptionJob, 'Transcription canceled.');
+});
+
+transcribeBtn.addEventListener('click', async () => {
+  if (!recordedAudio || session || transcriptionJob) return;
+
+  const job = {};
+  transcriptionJob = job;
+  const sourceLanguage = language.value;
+  clearTranscript();
+  transcript.lang = { german: 'de', english: 'en', auto: '' }[sourceLanguage];
+  englishTitle.textContent = sourceLanguage === 'german' ? 'English translation' : 'English version';
+  transcriptionStatus.textContent = 'Preparing audio…';
+  transcribeBtn.disabled = true;
+  recordBtn.disabled = true;
+  language.disabled = true;
+  cancelBtn.hidden = false;
+
+  try {
+    const decodeContext = new OfflineAudioContext(1, 1, 16000);
+    const decoded = await decodeContext.decodeAudioData(await recordedAudio.arrayBuffer());
+    if (transcriptionJob !== job) return;
+
+    const samples = new Float32Array(decoded.length);
+    for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+      const data = decoded.getChannelData(channel);
+      for (let i = 0; i < samples.length; i++) samples[i] += data[i] / decoded.numberOfChannels;
+    }
+
+    const worker = job.worker = new Worker('./transcription-worker.js', { type: 'module' });
+    worker.addEventListener('error', () => {
+      finishTranscription(job, 'Could not load the transcription runtime. Check your connection and retry.');
+    });
+    worker.addEventListener('message', ({ data }) => {
+      if (transcriptionJob !== job) return;
+      if (data.type === 'status') transcriptionStatus.textContent = data.message;
+      if (data.type === 'text') {
+        const target = data.task === 'translate' ? translation : transcript;
+        target.textContent += (target.textContent ? '\n\n' : '') + data.text;
+        transcriptPanel.hidden = false;
+        if (data.showEnglish) englishPanel.hidden = false;
+      }
+      if (data.type === 'done') {
+        finishTranscription(job, transcript.textContent ? 'Transcription complete.' : 'No speech detected.');
+      }
+      if (data.type === 'error') finishTranscription(job, data.message);
+    });
+    worker.postMessage({ samples, sourceLanguage }, [samples.buffer]);
+  } catch {
+    finishTranscription(job, 'Could not prepare the recorded audio for transcription. The video is available above.');
+  }
+});
