@@ -30,14 +30,16 @@
       <div class="actions">
         <button id="recordBtn" type="button">Record screen</button>
         <button id="stopBtn" type="button" disabled>Stop recording</button>
+        <button id="openBtn" type="button">Open recording</button>
+        <input id="recordingFile" type="file" accept="video/*,.mov,.mp4,.webm" hidden>
       </div>
-      <p class="hint">To capture call audio, enable audio sharing in the browser’s share dialog.</p>
+      <p id="captureHint" class="hint">To capture call audio, enable audio sharing in the browser’s share dialog.</p>
       <p id="status" role="status"></p>
     </section>
 
     <section id="recordingPanel" class="results" aria-labelledby="recordingTitle" hidden>
       <h2 id="recordingTitle">Recording</h2>
-      <video id="preview" controls playsinline></video>
+      <video id="preview" controls playsinline preload="metadata"></video>
       <div class="actions result-actions">
         <a id="downloadLink" class="button" download>Download video</a>
         <button id="transcribeBtn" type="button" hidden>Transcribe on this device</button>

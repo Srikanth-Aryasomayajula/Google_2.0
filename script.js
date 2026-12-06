@@ -1,5 +1,8 @@
 const recordBtn = document.getElementById('recordBtn');
 const stopBtn = document.getElementById('stopBtn');
+const openBtn = document.getElementById('openBtn');
+const recordingFile = document.getElementById('recordingFile');
+const captureHint = document.getElementById('captureHint');
 const status = document.getElementById('status');
 const preview = document.getElementById('preview');
 const downloadLink = document.getElementById('downloadLink');
@@ -18,6 +21,14 @@ let session;
 let videoUrl;
 let recordedAudio;
 let transcriptionJob;
+
+const canCapture = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  && typeof MediaRecorder !== 'undefined';
+if (!canCapture) {
+  recordBtn.hidden = true;
+  stopBtn.hidden = true;
+  captureHint.textContent = 'Use your phone’s screen recorder, then open the video here to transcribe it.';
+}
 
 function collectRecording(stream) {
   const recorder = new MediaRecorder(stream);
@@ -65,16 +76,41 @@ function clearRecording() {
   clearTranscript();
 }
 
-recordBtn.addEventListener('click', async () => {
-  if (session || transcriptionJob) return;
-  if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
-    status.textContent = 'Screen recording requires a supported desktop browser on HTTPS or localhost.';
+function showRecording(video, audio, downloadName) {
+  recordedAudio = audio;
+  videoUrl = URL.createObjectURL(video);
+  preview.src = videoUrl;
+  downloadLink.hidden = !downloadName;
+  if (downloadName) {
+    downloadLink.href = videoUrl;
+    downloadLink.download = downloadName;
+  }
+  recordingPanel.hidden = false;
+  transcribeBtn.hidden = !recordedAudio;
+}
+
+openBtn.addEventListener('click', () => recordingFile.click());
+
+recordingFile.addEventListener('change', () => {
+  const [file] = recordingFile.files;
+  recordingFile.value = '';
+  if (!file || session || transcriptionJob) return;
+  if (!file.size) {
+    status.textContent = 'This recording is empty. Choose another video.';
     return;
   }
+  clearRecording();
+  showRecording(file, file);
+  status.textContent = 'Recording opened on this device.';
+});
+
+recordBtn.addEventListener('click', async () => {
+  if (!canCapture || session || transcriptionJob) return;
 
   const capture = {};
   session = capture;
   recordBtn.disabled = true;
+  openBtn.disabled = true;
   status.textContent = 'Choose a screen, window, or tab to share.';
 
   try {
@@ -134,9 +170,10 @@ recordBtn.addEventListener('click', async () => {
     closeCapture(capture);
     session = undefined;
     recordBtn.disabled = false;
+    openBtn.disabled = false;
     status.textContent = error.name === 'NotAllowedError'
       ? 'Screen sharing was canceled or blocked.'
-      : 'Could not start recording. ' + error.message;
+      : 'Could not start recording. You can open a saved screen recording instead.';
   }
 });
 
@@ -158,20 +195,16 @@ async function finishRecording(capture) {
 
   session = undefined;
   recordBtn.disabled = false;
+  openBtn.disabled = false;
   if (!video.blob.size) {
     status.textContent = 'The browser did not produce a video. Try recording again.';
     return;
   }
 
-  recordedAudio = audio?.blob.size && !audio.error ? audio.blob : undefined;
-  videoUrl = URL.createObjectURL(video.blob);
-  preview.src = videoUrl;
-  downloadLink.href = videoUrl;
   const extension = video.blob.type.includes('mp4') ? 'mp4' : 'webm';
   const date = capture.startedAt.toISOString().slice(0, 19).replaceAll(':', '-');
-  downloadLink.download = 'recording-' + date + '.' + extension;
-  recordingPanel.hidden = false;
-  transcribeBtn.hidden = !recordedAudio;
+  const mixedAudio = audio?.blob.size && !audio.error ? audio.blob : undefined;
+  showRecording(video.blob, mixedAudio, 'recording-' + date + '.' + extension);
   status.textContent = video.error ? 'Recording ended early. A partial video is available.' : 'Recording ready.';
   if (!recordedAudio) transcriptionStatus.textContent = 'There is no captured audio available for transcription.';
 }
@@ -184,7 +217,33 @@ function finishTranscription(job, message) {
   transcribeBtn.disabled = false;
   cancelBtn.hidden = true;
   recordBtn.disabled = false;
+  openBtn.disabled = false;
   language.disabled = false;
+}
+
+async function prepareAudio(source) {
+  if (source instanceof File && /\.(mov|mp4)$/i.test(source.name)) {
+    try {
+      // Rewrap the primary audio track for Safari and avoid loading the video frames into memory.
+      const { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } =
+        await import('https://cdn.jsdelivr.net/npm/mediabunny@1.66.5/+esm');
+      const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(source) });
+      try {
+        const target = new BufferTarget();
+        const output = new Output({ format: new Mp4OutputFormat(), target });
+        const conversion = await Conversion.init({ input, output, tracks: 'primary', video: { discard: true } });
+        if (conversion.isValid) {
+          await conversion.execute();
+          if (target.buffer) return target.buffer;
+        }
+      } finally {
+        input.dispose();
+      }
+    } catch {
+      // Some recordings can still be decoded directly by the browser.
+    }
+  }
+  return source.arrayBuffer();
 }
 
 cancelBtn.addEventListener('click', () => {
@@ -193,6 +252,10 @@ cancelBtn.addEventListener('click', () => {
 
 transcribeBtn.addEventListener('click', async () => {
   if (!recordedAudio || session || transcriptionJob) return;
+  if (typeof OfflineAudioContext === 'undefined') {
+    transcriptionStatus.textContent = 'This browser has no Web Audio decoder. Try opening the recording in an updated browser.';
+    return;
+  }
 
   const job = {};
   transcriptionJob = job;
@@ -203,12 +266,15 @@ transcribeBtn.addEventListener('click', async () => {
   transcriptionStatus.textContent = 'Preparing audio…';
   transcribeBtn.disabled = true;
   recordBtn.disabled = true;
+  openBtn.disabled = true;
   language.disabled = true;
   cancelBtn.hidden = false;
 
   try {
     const decodeContext = new OfflineAudioContext(1, 1, 16000);
-    const decoded = await decodeContext.decodeAudioData(await recordedAudio.arrayBuffer());
+    const audio = await prepareAudio(recordedAudio);
+    if (transcriptionJob !== job) return;
+    const decoded = await decodeContext.decodeAudioData(audio);
     if (transcriptionJob !== job) return;
 
     const samples = new Float32Array(decoded.length);
@@ -237,6 +303,6 @@ transcribeBtn.addEventListener('click', async () => {
     });
     worker.postMessage({ samples, sourceLanguage }, [samples.buffer]);
   } catch {
-    finishTranscription(job, 'Could not prepare the recorded audio for transcription. The video is available above.');
+    finishTranscription(job, 'Could not read the audio. Check that the video contains sound, or try an MP4 recording with AAC audio.');
   }
 });

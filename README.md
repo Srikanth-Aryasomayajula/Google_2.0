@@ -11,9 +11,16 @@ Screen Notes records a screen, window, or tab with optional microphone and share
 
 Screen and system audio availability depends on the selected source, browser, and operating system. If call audio is missing from the preview, it is also missing from the transcript. The speech model can mishear jargon, names, overlapping speakers, or mixed-language passages. Long recordings take longer and need more memory because the browser holds the recording and decoded audio. Save what you need before reloading or replacing the recording.
 
+## Use on an iPhone or Android phone
+
+1. Make a video using your phone’s **Screen Recording** control and choose an audio source if available. [iPhone screen recording](https://support.apple.com/en-ie/102653) · [Android screen recording](https://support.google.com/android/answer/9075928?hl=en).
+2. Open Screen Notes in the phone’s browser. Tap **Open recording** and choose the saved video from Photos or Files. Then tap **Transcribe on this device**.
+
+Safari on iOS 27 also exposes browser screen sharing. Chrome for Android requires the phone’s built-in screen recorder. If an app or device limits recording audio, the transcript can only include sound in the saved file. On memory-constrained phones, use shorter clips and keep the page open while it processes. [Browser screen capture compatibility](https://web-platform-dx.github.io/web-features-explorer/features/screen-capture/).
+
 ## Local processing
 
-The page holds recordings and transcripts in memory. It downloads the pinned Transformers.js runtime from jsDelivr and Whisper model files from Hugging Face when you request transcription. The first run downloads roughly 100 MB. Browser caches may reuse the files, subject to available storage and browser policies. The download hosts receive ordinary asset requests. The app runs inference in a Web Worker and does not send audio, video, or text to them.
+The page holds recordings and transcripts in memory. It downloads the pinned Transformers.js runtime from jsDelivr and Whisper model files from Hugging Face when you request transcription. For imported MP4 and MOV files, it also uses Mediabunny from jsDelivr to prepare the primary audio track without loading the entire video into memory when extraction is supported. The first run downloads roughly 100 MB. Browser caches may reuse the files, subject to available storage and browser policies. These hosts receive ordinary asset requests. The app runs inference in a Web Worker and does not send audio, video, or text to them.
 
 The site uses no API key or backend. GitHub Pages serves static files, so any future service that requires a secret would need a separate backend instead of embedding the credential in the page.
 
