@@ -16,6 +16,10 @@ const englishPanel = document.getElementById('englishPanel');
 const englishTitle = document.getElementById('englishTitle');
 const transcript = document.getElementById('transcript');
 const translation = document.getElementById('translation');
+const settings = document.getElementById('settings');
+
+document.getElementById('settingsBtn').addEventListener('click', () => settings.showModal());
+document.getElementById('closeSettings').addEventListener('click', () => settings.close());
 
 let session;
 let videoUrl;
@@ -25,9 +29,7 @@ let transcriptionJob;
 const canCapture = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
   && typeof MediaRecorder !== 'undefined';
 if (!canCapture) {
-  recordBtn.hidden = true;
-  stopBtn.hidden = true;
-  captureHint.textContent = 'Use your phone’s screen recorder, then open the video here to transcribe it.';
+  captureHint.textContent = 'Use your phone’s screen recorder, then select Open recording here to transcribe it.';
 }
 
 function collectRecording(stream) {
@@ -105,7 +107,11 @@ recordingFile.addEventListener('change', () => {
 });
 
 recordBtn.addEventListener('click', async () => {
-  if (!canCapture || session || transcriptionJob) return;
+  if (session || transcriptionJob) return;
+  if (!canCapture) {
+    settings.showModal();
+    return;
+  }
 
   const capture = {};
   session = capture;
@@ -138,11 +144,24 @@ recordBtn.addEventListener('click', async () => {
       await context.resume();
       const mixed = context.createMediaStreamDestination();
       capture.mixedAudio = mixed.stream;
-      if (hasSharedAudio) context.createMediaStreamSource(capture.display).connect(mixed);
+      const mix = capture.mix = context.createGain();
+      mix.connect(mixed);
+      if (hasSharedAudio) context.createMediaStreamSource(capture.display).connect(mix);
       if (capture.mic) {
         const gain = context.createGain();
         gain.gain.value = 0.8;
-        context.createMediaStreamSource(capture.mic).connect(gain).connect(mixed);
+        context.createMediaStreamSource(capture.mic).connect(gain).connect(mix);
+      }
+      if (context.audioWorklet && typeof OfflineAudioContext !== 'undefined') {
+        try {
+          await context.audioWorklet.addModule('./live-audio.js');
+          capture.liveNode = new AudioWorkletNode(context, 'live-audio', {
+            channelCount: 1,
+            channelCountMode: 'explicit'
+          });
+        } catch {
+          // A worklet failure must not stop video and audio recording.
+        }
       }
       tracks.push(...mixed.stream.getAudioTracks());
       try {
@@ -161,12 +180,15 @@ recordBtn.addEventListener('click', async () => {
 
     clearRecording();
     stopBtn.disabled = false;
+    if (capture.liveNode) startLiveTranscription(capture);
+    else if (capture.mixedAudio) transcriptionStatus.textContent = 'Live transcription is unavailable here. You can transcribe the saved recording after stopping.';
     const audio = [
       hasSharedAudio && 'shared audio',
       capture.mic && 'microphone'
     ].filter(Boolean).join(' and ');
     status.textContent = audio ? 'Recording with ' + audio + '.' : 'Recording video only.';
   } catch (error) {
+    releaseLiveNode(capture);
     closeCapture(capture);
     session = undefined;
     recordBtn.disabled = false;
@@ -187,15 +209,16 @@ async function finishRecording(capture) {
   stopBtn.disabled = true;
   status.textContent = 'Preparing recording…';
 
+  const liveEnding = stopLiveTranscription(capture);
   for (const entry of [capture.video, capture.audio]) {
     if (entry && entry.recorder.state !== 'inactive') entry.recorder.stop();
   }
-  const [video, audio] = await Promise.all([capture.video.result, capture.audio?.result]);
+  const [video, audio] = await Promise.all([capture.video.result, capture.audio?.result, liveEnding]);
   closeCapture(capture);
 
   session = undefined;
-  recordBtn.disabled = false;
-  openBtn.disabled = false;
+  recordBtn.disabled = Boolean(transcriptionJob);
+  openBtn.disabled = Boolean(transcriptionJob);
   if (!video.blob.size) {
     status.textContent = 'The browser did not produce a video. Try recording again.';
     return;
@@ -206,19 +229,134 @@ async function finishRecording(capture) {
   const mixedAudio = audio?.blob.size && !audio.error ? audio.blob : undefined;
   showRecording(video.blob, mixedAudio, 'recording-' + date + '.' + extension);
   status.textContent = video.error ? 'Recording ended early. A partial video is available.' : 'Recording ready.';
-  if (!recordedAudio) transcriptionStatus.textContent = 'There is no captured audio available for transcription.';
+  if (!recordedAudio && !capture.mixedAudio) {
+    transcriptionStatus.textContent = 'There is no captured audio available for transcription.';
+  }
 }
 
 function finishTranscription(job, message) {
   if (transcriptionJob !== job) return;
+  if (job.capture) releaseLiveNode(job.capture);
   job.worker?.terminate();
   transcriptionJob = undefined;
   transcriptionStatus.textContent = message;
   transcribeBtn.disabled = false;
   cancelBtn.hidden = true;
-  recordBtn.disabled = false;
-  openBtn.disabled = false;
+  recordBtn.disabled = Boolean(session);
+  openBtn.disabled = Boolean(session);
   language.disabled = false;
+}
+
+function beginTranscription(capture) {
+  const job = { capture, sourceLanguage: language.value };
+  transcriptionJob = job;
+  clearTranscript();
+  transcript.lang = { german: 'de', english: 'en', auto: '' }[job.sourceLanguage];
+  englishTitle.textContent = job.sourceLanguage === 'german' ? 'English translation' : 'English version';
+  transcriptionStatus.textContent = capture ? 'Starting live transcription…' : 'Preparing audio…';
+  transcribeBtn.disabled = true;
+  recordBtn.disabled = true;
+  openBtn.disabled = true;
+  language.disabled = true;
+  cancelBtn.hidden = false;
+  return job;
+}
+
+function startWorker(job) {
+  try {
+    job.worker = new Worker('./transcription-worker.js', { type: 'module' });
+  } catch {
+    finishTranscription(job, 'Could not start the local transcription worker.');
+    return false;
+  }
+  job.worker.addEventListener('error', () => {
+    finishTranscription(job, 'Could not load the transcription runtime. Check your connection and retry.');
+  });
+  job.worker.addEventListener('message', ({ data }) => {
+    if (transcriptionJob !== job) return;
+    if (data.type === 'status') transcriptionStatus.textContent = data.message;
+    if (data.type === 'text') {
+      const target = data.task === 'translate' ? translation : transcript;
+      target.textContent += (target.textContent ? '\n\n' : '') + data.text;
+      transcriptPanel.hidden = false;
+      if (data.showEnglish) englishPanel.hidden = false;
+    }
+    if (data.type === 'done') {
+      finishTranscription(job, transcript.textContent ? 'Transcription complete.' : 'No speech detected.');
+    }
+    if (data.type === 'error') finishTranscription(job, data.message);
+  });
+  return true;
+}
+
+async function resampleLiveAudio(samples, sampleRate) {
+  if (sampleRate === 16000) return samples;
+  const length = Math.max(1, Math.round(samples.length * 16000 / sampleRate));
+  const context = new OfflineAudioContext(1, length, 16000);
+  const audio = context.createBuffer(1, samples.length, sampleRate);
+  audio.copyToChannel(samples, 0);
+  const source = context.createBufferSource();
+  source.buffer = audio;
+  source.connect(context.destination);
+  source.start();
+  return (await context.startRendering()).getChannelData(0);
+}
+
+function startLiveTranscription(capture) {
+  const job = capture.liveJob = beginTranscription(capture);
+  if (!startWorker(job)) return;
+  job.audioQueue = Promise.resolve();
+  const node = capture.liveNode;
+  node.port.onmessage = ({ data }) => {
+    if (data.type === 'end') {
+      capture.resolveLiveEnd?.();
+      return;
+    }
+    job.audioQueue = job.audioQueue.then(async () => {
+      if (transcriptionJob !== job) return;
+      const samples = await resampleLiveAudio(data.samples, capture.audioContext.sampleRate);
+      if (transcriptionJob === job) {
+        job.worker.postMessage({ samples, live: true, sourceLanguage: job.sourceLanguage }, [samples.buffer]);
+      }
+    }).catch(() => finishTranscription(job, 'Could not prepare live audio. The recording can still be transcribed after stopping.'));
+  };
+  node.addEventListener('processorerror', () => {
+    finishTranscription(job, 'Live audio stopped. The recording can still be transcribed after stopping.');
+  });
+  try {
+    node.connect(capture.audioContext.destination);
+    capture.mix.connect(node);
+    capture.liveConnected = true;
+    job.worker.postMessage({ live: true });
+  } catch {
+    finishTranscription(job, 'Could not start live audio. The recording can still be transcribed after stopping.');
+  }
+}
+
+function releaseLiveNode(capture) {
+  const node = capture.liveNode;
+  if (!node) return;
+  if (capture.liveConnected) capture.mix.disconnect(node);
+  node.disconnect();
+  node.port.close();
+  capture.liveNode = undefined;
+  capture.resolveLiveEnd?.();
+}
+
+async function stopLiveTranscription(capture) {
+  const job = capture.liveJob;
+  if (!capture.liveNode || transcriptionJob !== job) return;
+  await new Promise(resolve => {
+    const timer = setTimeout(resolve, 350);
+    capture.resolveLiveEnd = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    capture.liveNode.port.postMessage('end');
+  });
+  releaseLiveNode(capture);
+  await job.audioQueue;
+  if (transcriptionJob === job) job.worker.postMessage({ type: 'end' });
 }
 
 async function prepareAudio(source) {
@@ -257,18 +395,7 @@ transcribeBtn.addEventListener('click', async () => {
     return;
   }
 
-  const job = {};
-  transcriptionJob = job;
-  const sourceLanguage = language.value;
-  clearTranscript();
-  transcript.lang = { german: 'de', english: 'en', auto: '' }[sourceLanguage];
-  englishTitle.textContent = sourceLanguage === 'german' ? 'English translation' : 'English version';
-  transcriptionStatus.textContent = 'Preparing audio…';
-  transcribeBtn.disabled = true;
-  recordBtn.disabled = true;
-  openBtn.disabled = true;
-  language.disabled = true;
-  cancelBtn.hidden = false;
+  const job = beginTranscription();
 
   try {
     const decodeContext = new OfflineAudioContext(1, 1, 16000);
@@ -283,25 +410,7 @@ transcribeBtn.addEventListener('click', async () => {
       for (let i = 0; i < samples.length; i++) samples[i] += data[i] / decoded.numberOfChannels;
     }
 
-    const worker = job.worker = new Worker('./transcription-worker.js', { type: 'module' });
-    worker.addEventListener('error', () => {
-      finishTranscription(job, 'Could not load the transcription runtime. Check your connection and retry.');
-    });
-    worker.addEventListener('message', ({ data }) => {
-      if (transcriptionJob !== job) return;
-      if (data.type === 'status') transcriptionStatus.textContent = data.message;
-      if (data.type === 'text') {
-        const target = data.task === 'translate' ? translation : transcript;
-        target.textContent += (target.textContent ? '\n\n' : '') + data.text;
-        transcriptPanel.hidden = false;
-        if (data.showEnglish) englishPanel.hidden = false;
-      }
-      if (data.type === 'done') {
-        finishTranscription(job, transcript.textContent ? 'Transcription complete.' : 'No speech detected.');
-      }
-      if (data.type === 'error') finishTranscription(job, data.message);
-    });
-    worker.postMessage({ samples, sourceLanguage }, [samples.buffer]);
+    if (startWorker(job)) job.worker.postMessage({ samples, sourceLanguage: job.sourceLanguage }, [samples.buffer]);
   } catch {
     finishTranscription(job, 'Could not read the audio. Check that the video contains sound, or try an MP4 recording with AAC audio.');
   }

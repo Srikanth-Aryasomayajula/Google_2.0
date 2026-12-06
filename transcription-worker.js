@@ -1,8 +1,26 @@
 const samplesPerSecond = 16000;
 const batchSize = 120 * samplesPerSecond;
+const options = { chunk_length_s: 27, stride_length_s: 4 };
+
+let model;
+let queue = Promise.resolve();
+let phase = 'load';
 
 function report(message) {
   self.postMessage({ type: 'status', message });
+}
+
+async function loadModel() {
+  report('Loading the speech model. The first run downloads about 100 MB…');
+  const { env, pipeline, Tensor } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6');
+  env.allowLocalModels = false;
+  env.backends.onnx.wasm.numThreads = 1;
+  const transcribe = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', {
+    device: 'wasm',
+    dtype: 'q8',
+    revision: '1846881b6b3a3024392c1eea3ad983695bc23925'
+  });
+  return { transcribe, Tensor };
 }
 
 async function detectLanguage({ model, processor }, Tensor, audio, firstSound) {
@@ -16,54 +34,56 @@ async function detectLanguage({ model, processor }, Tensor, audio, firstSound) {
     ? 'german' : 'english';
 }
 
-self.addEventListener('message', async ({ data: { samples, sourceLanguage } }) => {
-  let phase = 'load';
-  try {
-    report('Loading the speech model. The first run downloads about 100 MB…');
-    const { env, pipeline, Tensor } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6');
-    env.allowLocalModels = false;
-    env.backends.onnx.wasm.numThreads = 1;
-    const transcribe = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', {
-      device: 'wasm',
-      dtype: 'q8',
-      revision: '1846881b6b3a3024392c1eea3ad983695bc23925'
-    });
-    const options = { chunk_length_s: 27, stride_length_s: 4 };
-    const duration = Math.ceil(samples.length / samplesPerSecond);
-    for (let start = 0; start < samples.length; start += batchSize) {
-      const audio = samples.subarray(start, start + batchSize);
-      const firstSound = audio.findIndex(sample => Math.abs(sample) > 0.0001);
-      if (firstSound === -1) continue;
+async function processAudio(samples, sourceLanguage, live) {
+  const { transcribe, Tensor } = model;
+  const duration = Math.ceil(samples.length / samplesPerSecond);
+  for (let start = 0; start < samples.length; start += batchSize) {
+    const audio = samples.subarray(start, start + batchSize);
+    const firstSound = audio.findIndex(sample => Math.abs(sample) > 0.0001);
+    if (firstSound === -1) continue;
 
-      phase = 'transcribe';
-      const progress = ' (' + Math.floor(start / samplesPerSecond) + ' of ' + duration + ' seconds)…';
-      report('Transcribing' + progress);
-      const language = sourceLanguage === 'auto'
-        ? await detectLanguage(transcribe, Tensor, audio, firstSound)
-        : sourceLanguage;
-      const result = await transcribe(audio, { ...options, language, task: 'transcribe' });
-      const text = result.text.trim();
-      if (!text) continue;
-      self.postMessage({ type: 'text', task: 'transcribe', text });
+    phase = 'transcribe';
+    const progress = live ? ' latest audio…' : ' (' + Math.floor(start / samplesPerSecond) + ' of ' + duration + ' seconds)…';
+    report('Transcribing' + progress);
+    const language = sourceLanguage === 'auto'
+      ? await detectLanguage(transcribe, Tensor, audio, firstSound)
+      : sourceLanguage;
+    const result = await transcribe(audio, { ...options, language, task: 'transcribe' });
+    const text = result.text.trim();
+    if (!text) continue;
+    self.postMessage({ type: 'text', task: 'transcribe', text });
 
-      if (language === 'german') {
-        phase = 'translate';
-        report('Preparing English version' + progress);
-        const english = await transcribe(audio, { ...options, language, task: 'translate' });
-        if (english.text.trim()) {
-          self.postMessage({ type: 'text', task: 'translate', text: english.text.trim(), showEnglish: true });
-        }
-      } else if (sourceLanguage === 'auto') {
-        self.postMessage({ type: 'text', task: 'translate', text });
-      }
+    if (language === 'german') {
+      phase = 'translate';
+      report('Preparing English version from' + (live ? progress : ' recorded audio' + progress));
+      const result = await transcribe(audio, { ...options, language, task: 'translate' });
+      const english = result.text.trim();
+      if (english) self.postMessage({ type: 'text', task: 'translate', text: english, showEnglish: true });
+    } else if (sourceLanguage === 'auto') {
+      self.postMessage({ type: 'text', task: 'translate', text });
     }
-    self.postMessage({ type: 'done' });
-  } catch {
+  }
+}
+
+self.addEventListener('message', ({ data }) => {
+  queue = queue.then(async () => {
+    if (data.type === 'end') {
+      self.postMessage({ type: 'done' });
+      return;
+    }
+    if (!model) {
+      phase = 'load';
+      model = await loadModel();
+    }
+    if (data.samples) await processAudio(data.samples, data.sourceLanguage, data.live);
+    if (data.live) report('Listening for speech…');
+    else self.postMessage({ type: 'done' });
+  }).catch(() => {
     const messages = {
       load: 'Could not load the speech model. Check that Hugging Face and jsDelivr are reachable, then retry.',
-      transcribe: 'Transcription stopped before finishing. You can retry or download the video.',
-      translate: 'Translation stopped before finishing. Text processed so far is available above.'
+      transcribe: 'Transcription stopped before finishing. Text processed so far is available below.',
+      translate: 'Translation stopped before finishing. Text processed so far is available below.'
     };
     self.postMessage({ type: 'error', message: messages[phase] });
-  }
+  });
 });
